@@ -35,24 +35,38 @@ MODEL_PATH = os.environ.get("MODEL_PATH", os.path.join(BASE_DIR, "deeplearning.p
 SCALER_PATH = os.environ.get("SCALER_PATH", os.path.join(BASE_DIR, "scaler.pkl"))
 THRESHOLD = float(os.environ.get("THRESHOLD", "0.5"))
 
-APP_TITLE = "Predictive Insight"
-APP_SUBTITLE = "Enter the feature values below and the neural network will classify them instantly."
+APP_TITLE = "Churn Predictor"
+APP_SUBTITLE = "Enter a customer's details and the neural network estimates how likely they are to leave the bank."
 
-# The model expects exactly 10 numeric inputs, IN THIS ORDER.
-# Replace the labels/hints with your real column names from training.
-FEATURE_LABELS = [
-    "Feature 1", "Feature 2", "Feature 3", "Feature 4", "Feature 5",
-    "Feature 6", "Feature 7", "Feature 8", "Feature 9", "Feature 10",
-]
-FEATURE_HINTS = [""] * 10  # optional small helper text under each input, e.g. "years"
-
-CLASS_NEGATIVE = "Negative"   # prediction below the threshold  (class 0)
-CLASS_POSITIVE = "Positive"   # prediction at/above threshold   (class 1)
-
+# The model expects exactly 10 inputs, IN THIS ORDER (same order as your training columns).
+# type "number" -> free numeric input;  type "select" -> dropdown whose option values are
+# the numeric codes your model was trained with (e.g. LabelEncoder codes).
+# !! If your encoding differs (e.g. Geography codes), change the option values below. !!
 FEATURES = [
-    {"id": f"f{i}", "label": label, "hint": FEATURE_HINTS[i]}
-    for i, label in enumerate(FEATURE_LABELS)
+    {"id": "credit_score", "label": "Credit Score", "type": "number", "hint": "300-850",
+     "min": 300, "max": 900, "step": "1", "sample": 600},
+    {"id": "geography", "label": "Geography", "type": "select", "sample": 1,
+     "options": [("France", 0), ("Germany", 1), ("Spain", 2)]},
+    {"id": "gender", "label": "Gender", "type": "select", "sample": 0,
+     "options": [("Female", 0), ("Male", 1)]},
+    {"id": "age", "label": "Age", "type": "number", "hint": "years",
+     "min": 18, "max": 100, "step": "1", "sample": 40},
+    {"id": "tenure", "label": "Tenure", "type": "number", "hint": "years with bank",
+     "min": 0, "max": 10, "step": "1", "sample": 3},
+    {"id": "balance", "label": "Balance", "type": "number", "hint": "account balance",
+     "min": 0, "step": "any", "sample": 60000},
+    {"id": "num_products", "label": "Number of Products", "type": "number", "hint": "1-4",
+     "min": 1, "max": 4, "step": "1", "sample": 2},
+    {"id": "has_cr_card", "label": "Has Credit Card", "type": "select", "sample": 1,
+     "options": [("Yes", 1), ("No", 0)]},
+    {"id": "is_active", "label": "Is Active Member", "type": "select", "sample": 1,
+     "options": [("Yes", 1), ("No", 0)]},
+    {"id": "salary", "label": "Estimated Salary", "type": "number", "hint": "per year",
+     "min": 0, "step": "any", "sample": 50000},
 ]
+
+CLASS_NEGATIVE = "Customer Stays"      # probability below threshold (class 0)
+CLASS_POSITIVE = "Likely to Churn"     # probability at/above threshold (class 1)
 N_FEATURES = len(FEATURES)
 
 # --------------------------------------------------------------------------- #
@@ -118,7 +132,7 @@ def load_artifacts():
                 scaler = pickle.load(f)
             log.info("Scaler loaded from %s", SCALER_PATH)
         else:
-            log.info("No scaler found at %s - using raw inputs.", SCALER_PATH)
+            log.warning("No scaler found at %s - raw inputs are used. If the model was trained on scaled data, add scaler.pkl.", SCALER_PATH)
     except Exception as exc:  # keep the app alive so /health can report the problem
         load_error = f"{type(exc).__name__}: {exc}"
         log.exception("Failed to load model")
@@ -290,13 +304,14 @@ PAGE = r"""<!DOCTYPE html>
   .fields{display:grid;grid-template-columns:repeat(2,1fr);gap:16px 18px}
   .field label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}
   .field .hint{font-weight:400;color:var(--muted);margin-left:4px}
-  .field input{
+  .field input,.field select{
     width:100%;padding:11px 13px;font:inherit;font-size:15px;color:var(--text);background:var(--surface-2);
     border:1px solid var(--border);border-radius:10px;outline:none;transition:.15s;
   }
   .field input::placeholder{color:var(--muted);opacity:.6}
-  .field input:hover{border-color:color-mix(in srgb,var(--primary) 40%,var(--border))}
-  .field input:focus{border-color:var(--primary);background:var(--surface);box-shadow:0 0 0 4px var(--primary-soft)}
+  .field input:hover,.field select:hover{border-color:color-mix(in srgb,var(--primary) 40%,var(--border))}
+  .field input:focus,.field select:focus{border-color:var(--primary);background:var(--surface);box-shadow:0 0 0 4px var(--primary-soft)}
+  .field select{appearance:none;cursor:pointer;padding-right:36px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center}
   .field input.invalid{border-color:var(--neg);box-shadow:0 0 0 4px var(--neg-soft)}
   .actions{display:flex;gap:12px;margin-top:26px;flex-wrap:wrap}
   .btn{
@@ -378,7 +393,7 @@ PAGE = r"""<!DOCTYPE html>
 
   <main>
     <section class="hero">
-      <h1>Smarter decisions, <span>powered by deep learning</span></h1>
+      <h1>Spot customers about to leave, <span>before they do</span></h1>
       <p>{{ subtitle }}</p>
     </section>
 
@@ -394,7 +409,15 @@ PAGE = r"""<!DOCTYPE html>
               {% for f in features %}
               <div class="field">
                 <label for="{{ f.id }}">{{ f.label }}{% if f.hint %}<span class="hint">({{ f.hint }})</span>{% endif %}</label>
-                <input id="{{ f.id }}" name="{{ f.id }}" type="number" step="any" inputmode="decimal" placeholder="0.00" required>
+                {% if f.type == 'select' %}
+                <select id="{{ f.id }}" name="{{ f.id }}" data-sample="{{ f.sample }}" required>
+                  {% for label, val in f.options %}<option value="{{ val }}">{{ label }}</option>{% endfor %}
+                </select>
+                {% else %}
+                <input id="{{ f.id }}" name="{{ f.id }}" type="number" step="{{ f.step or 'any' }}" inputmode="decimal"
+                       {% if f.min is not none %}min="{{ f.min }}"{% endif %} {% if f.max is not none %}max="{{ f.max }}"{% endif %}
+                       data-sample="{{ f.sample }}" placeholder="e.g. {{ f.sample }}" required>
+                {% endif %}
               </div>
               {% endfor %}
             </div>
@@ -456,7 +479,7 @@ PAGE = r"""<!DOCTYPE html>
   const POS = {{ pos|tojson }}, NEG = {{ neg|tojson }};
   const $ = id => document.getElementById(id);
   const form = $('form'), errBox = $('error'), btn = $('submitBtn');
-  const inputs = Array.from(form.querySelectorAll('input'));
+  const inputs = Array.from(form.querySelectorAll('input,select'));
   const CIRC = 326.73;
 
   $('yr').textContent = new Date().getFullYear();
@@ -479,7 +502,7 @@ PAGE = r"""<!DOCTYPE html>
 
   $('sampleBtn').addEventListener('click', () => {
     clearError();
-    inputs.forEach(i => i.value = (Math.random() * 2 - 0.5).toFixed(3));
+    inputs.forEach(i => { if (i.dataset.sample !== undefined) i.value = i.dataset.sample; });
   });
   $('resetBtn').addEventListener('click', () => {
     clearError();
@@ -498,7 +521,7 @@ PAGE = r"""<!DOCTYPE html>
       if (v === '' || !isFinite(Number(v))) { i.classList.add('invalid'); bad = true; }
       values.push(Number(v));
     });
-    if (bad) { showError('Please enter a valid number in every highlighted field.'); return; }
+    if (bad) { showError('Please fill every highlighted field with a valid value.'); return; }
 
     btn.disabled = true; btn.classList.add('loading'); $('btnText').textContent = 'Analyzing...';
     try {
