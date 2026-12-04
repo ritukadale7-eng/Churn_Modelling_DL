@@ -1,9 +1,11 @@
-streamlit
+# Web stack
+flask
+gunicorn
+
+# Model runtime (model was saved with Keras 3.13.2; newer Keras loads it fine)
 tensorflow
 keras
 numpy
-pandas
-plotly
+
+# Only used if you add a scaler.pkl
 scikit-learn
-joblib
-gunicorn
