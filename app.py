@@ -66,6 +66,36 @@ app = Flask(__name__)
 model = None
 scaler = None
 load_error = None
+np_layers = None   # [(W, b, activation_name), ...] extracted from the Keras model
+
+
+def _activate(x, name):
+    if name == "relu":
+        return np.maximum(x, 0.0)
+    if name == "sigmoid":
+        return 1.0 / (1.0 + np.exp(-np.clip(x, -60.0, 60.0)))
+    if name == "tanh":
+        return np.tanh(x)
+    if name in ("linear", None):
+        return x
+    raise ValueError(f"Unsupported activation: {name}")
+
+
+def extract_numpy_layers(keras_model):
+    """Copy Dense weights out of the Keras model so inference runs in plain NumPy
+    (no TensorFlow graph/XLA compile at request time -> far less RAM, no worker crashes)."""
+    layers = []
+    for layer in keras_model.layers:
+        w = layer.get_weights()
+        if not w:
+            continue
+        if len(w) != 2:
+            return None  # not a plain Dense stack -> fall back to Keras
+        act = getattr(layer.activation, "__name__", "linear")
+        if act not in ("relu", "sigmoid", "tanh", "linear"):
+            return None
+        layers.append((np.asarray(w[0], np.float32), np.asarray(w[1], np.float32), act))
+    return layers or None
 
 
 def load_artifacts():
@@ -78,6 +108,10 @@ def load_artifacts():
         with open(MODEL_PATH, "rb") as f:
             model = pickle.load(f)
         log.info("Model loaded from %s", MODEL_PATH)
+
+        global np_layers
+        np_layers = extract_numpy_layers(model)
+        log.info("Inference backend: %s", "NumPy (lightweight)" if np_layers else "Keras")
 
         if os.path.exists(SCALER_PATH):
             with open(SCALER_PATH, "rb") as f:
@@ -98,7 +132,13 @@ def run_prediction(values):
     x = np.array(values, dtype=np.float32).reshape(1, -1)
     if scaler is not None:
         x = np.asarray(scaler.transform(x), dtype=np.float32)
-    prob = float(np.asarray(model.predict(x, verbose=0)).reshape(-1)[0])
+    if np_layers is not None:
+        out = x
+        for W, b, act in np_layers:
+            out = _activate(out @ W + b, act)
+        prob = float(np.asarray(out).reshape(-1)[0])
+    else:  # fallback: direct call (much lighter than model.predict)
+        prob = float(np.asarray(model(x, training=False)).reshape(-1)[0])
     positive = prob >= THRESHOLD
     return {
         "probability": prob,
@@ -467,7 +507,13 @@ PAGE = r"""<!DOCTYPE html>
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({features: values})
       });
-      const data = await res.json();
+      const raw = await res.text();
+      let data = null;
+      try { data = raw ? JSON.parse(raw) : null; } catch (_) {}
+      if (!data) {
+        throw new Error('The server sent an empty or invalid response (HTTP ' + res.status +
+          '). It may be restarting or out of memory - wait a moment and try again, or check the server logs.');
+      }
       if (!res.ok) throw new Error(data.error || 'Something went wrong.');
       render(data);
     } catch (err) {
