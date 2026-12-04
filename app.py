@@ -12,13 +12,20 @@ Files expected next to this script:
     scaler.pkl         (optional)  preprocessing object with .transform(), if you
                                    scaled your training data (StandardScaler etc.)
 """
+import os
+
+# --- Run on CPU quietly (Render has no GPU). Must be set BEFORE importing keras/tensorflow ---
+os.environ.setdefault("CUDA_VISIBLE_DEVICES", "-1")      # no GPU -> no "cuInit" CUDA error
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")       # hide TensorFlow C++ info/warning/error spam
+os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
+os.environ.setdefault("KERAS_BACKEND", "tensorflow")
+
 import logging
 import math
-import os
 import pickle
 
 import numpy as np
-from flask import Flask, jsonify, render_template_string, request
+from flask import Flask, Response, jsonify, render_template_string, request
 
 # --------------------------------------------------------------------------- #
 # Configuration  (edit this block to match your dataset)
@@ -120,6 +127,23 @@ def index():
     )
 
 
+FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0" stop-color="#4f46e5"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs>'
+    '<rect width="32" height="32" rx="8" fill="url(#g)"/>'
+    '<g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round">'
+    '<circle cx="9" cy="10" r="2"/><circle cx="9" cy="22" r="2"/><circle cx="16" cy="16" r="2"/>'
+    '<circle cx="23" cy="16" r="2"/><path d="M11 10l3.5 5M11 22l3.5-5M18 16h3"/></g></svg>'
+)
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return Response(FAVICON_SVG, mimetype="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/health")
 def health():
     status = 200 if model is not None else 503
@@ -164,6 +188,7 @@ PAGE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ title }}</title>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
